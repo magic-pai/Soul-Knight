@@ -145,3 +145,9 @@ MonoBehaviour:
   wingDuration: 5
   wingLocalOffset: {x: 0, y: 0}
   refreshExistingWing: 1
+  ultimateBulletPrefab: {fileID: 6187720318722084390, guid: 15093c64f77b17346af2e772d4cf5412, type: 3}
+  ultimateFireInterval: 0.12
+  ultimateBulletsPerWave: 8
+  ultimateAngularSpeed: 1800
+  ultimateBulletSpawnRadius: 0
+  ultimateBulletDamage: 1

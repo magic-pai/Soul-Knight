@@ -10,12 +10,17 @@ using UnityEditor;
 [RequireComponent(typeof(Grid))]
 public sealed class GridCollisionSetup : MonoBehaviour
 {
-    [SerializeField] private string decorationTilemapName = "decoration";
+    [SerializeField] private string mapTilemapName = "terrian1";
+    [SerializeField] private TileBase[] walkableTiles;
+    [SerializeField] private TileBase[] obstacleTiles;
     [SerializeField] private Vector2 boundaryPadding = Vector2.zero;
     [SerializeField] private float boundaryEdgeRadius;
     [SerializeField] private int maximumTileChangeCount = 1000;
 
     private bool isConfiguring;
+    private Tilemap cachedMapTilemap;
+
+    public Tilemap MapTilemap => ResolveMapTilemap();
 
     private void Awake()
     {
@@ -57,12 +62,14 @@ public sealed class GridCollisionSetup : MonoBehaviour
 
         try
         {
-            if (TryGetCombinedTilemapBounds(out BoundsInt bounds))
+            ConfigureTileColliderTypes();
+
+            if (TryGetBoundaryBounds(out BoundsInt bounds))
             {
                 ConfigureBoundary(bounds);
             }
 
-            ConfigureDecorationTilemap();
+            ConfigureMapTilemapCollider();
         }
         finally
         {
@@ -70,7 +77,19 @@ public sealed class GridCollisionSetup : MonoBehaviour
         }
     }
 
-    private bool TryGetCombinedTilemapBounds(out BoundsInt combinedBounds)
+    private bool TryGetBoundaryBounds(out BoundsInt bounds)
+    {
+        Tilemap mapTilemap = ResolveMapTilemap();
+        if (mapTilemap == null)
+        {
+            bounds = default;
+            return false;
+        }
+
+        return TryGetOccupiedTilemapBounds(mapTilemap, out bounds);
+    }
+
+    private bool TryGetCombinedOccupiedTilemapBounds(out BoundsInt combinedBounds)
     {
         Tilemap[] tilemaps = GetComponentsInChildren<Tilemap>();
         bool hasBounds = false;
@@ -81,8 +100,7 @@ public sealed class GridCollisionSetup : MonoBehaviour
 
         foreach (Tilemap tilemap in tilemaps)
         {
-            BoundsInt bounds = tilemap.cellBounds;
-            if (bounds.size.x <= 0 || bounds.size.y <= 0)
+            if (!TryGetOccupiedTilemapBounds(tilemap, out BoundsInt bounds))
             {
                 continue;
             }
@@ -111,6 +129,78 @@ public sealed class GridCollisionSetup : MonoBehaviour
 
         combinedBounds = new BoundsInt(minX, minY, 0, maxX - minX, maxY - minY, 1);
         return true;
+    }
+
+    private static bool TryGetOccupiedTilemapBounds(Tilemap tilemap, out BoundsInt occupiedBounds)
+    {
+        BoundsInt cellBounds = tilemap.cellBounds;
+        bool hasTile = false;
+        int minX = 0;
+        int minY = 0;
+        int maxX = 0;
+        int maxY = 0;
+
+        foreach (Vector3Int cell in cellBounds.allPositionsWithin)
+        {
+            if (!tilemap.HasTile(cell))
+            {
+                continue;
+            }
+
+            if (!hasTile)
+            {
+                minX = cell.x;
+                minY = cell.y;
+                maxX = cell.x + 1;
+                maxY = cell.y + 1;
+                hasTile = true;
+                continue;
+            }
+
+            minX = Mathf.Min(minX, cell.x);
+            minY = Mathf.Min(minY, cell.y);
+            maxX = Mathf.Max(maxX, cell.x + 1);
+            maxY = Mathf.Max(maxY, cell.y + 1);
+        }
+
+        if (!hasTile)
+        {
+            occupiedBounds = default;
+            return false;
+        }
+
+        occupiedBounds = new BoundsInt(minX, minY, 0, maxX - minX, maxY - minY, 1);
+        return true;
+    }
+
+    public bool TryGetNavigationBounds(out BoundsInt bounds)
+    {
+        Tilemap mapTilemap = ResolveMapTilemap();
+        if (mapTilemap == null)
+        {
+            bounds = default;
+            return false;
+        }
+
+        return TryGetOccupiedTilemapBounds(mapTilemap, out bounds);
+    }
+
+    public bool IsWalkableCell(Vector3Int cell)
+    {
+        Tilemap mapTilemap = ResolveMapTilemap();
+        if (mapTilemap == null)
+        {
+            return false;
+        }
+
+        TileBase tile = mapTilemap.GetTile(cell);
+        return tile != null && IsWalkableTile(tile) && !IsObstacleTile(tile);
+    }
+
+    public bool IsObstacleCell(Vector3Int cell)
+    {
+        Tilemap mapTilemap = ResolveMapTilemap();
+        return mapTilemap != null && IsObstacleTile(mapTilemap.GetTile(cell));
     }
 
     private void ConfigureBoundary(BoundsInt bounds)
@@ -145,24 +235,18 @@ public sealed class GridCollisionSetup : MonoBehaviour
 #endif
     }
 
-    private void ConfigureDecorationTilemap()
+    private void ConfigureMapTilemapCollider()
     {
-        Transform decoration = transform.Find(decorationTilemapName);
-        if (decoration == null)
-        {
-            return;
-        }
-
-        Tilemap tilemap = decoration.GetComponent<Tilemap>();
+        Tilemap tilemap = ResolveMapTilemap();
         if (tilemap == null)
         {
             return;
         }
 
-        TilemapCollider2D tilemapCollider = decoration.GetComponent<TilemapCollider2D>();
+        TilemapCollider2D tilemapCollider = tilemap.GetComponent<TilemapCollider2D>();
         if (tilemapCollider == null)
         {
-            tilemapCollider = decoration.gameObject.AddComponent<TilemapCollider2D>();
+            tilemapCollider = tilemap.gameObject.AddComponent<TilemapCollider2D>();
         }
 
         tilemapCollider.isTrigger = false;
@@ -174,9 +258,92 @@ public sealed class GridCollisionSetup : MonoBehaviour
         if (!Application.isPlaying)
         {
             EditorUtility.SetDirty(tilemapCollider);
-            EditorUtility.SetDirty(decoration.gameObject);
+            EditorUtility.SetDirty(tilemap.gameObject);
             EditorUtility.SetDirty(gameObject);
         }
 #endif
+    }
+
+    private Tilemap ResolveMapTilemap()
+    {
+        if (cachedMapTilemap != null)
+        {
+            return cachedMapTilemap;
+        }
+
+        if (!string.IsNullOrWhiteSpace(mapTilemapName))
+        {
+            Transform mapTilemapTransform = transform.Find(mapTilemapName);
+            if (mapTilemapTransform != null)
+            {
+                cachedMapTilemap = mapTilemapTransform.GetComponent<Tilemap>();
+                if (cachedMapTilemap != null)
+                {
+                    return cachedMapTilemap;
+                }
+            }
+        }
+
+        cachedMapTilemap = GetComponentInChildren<Tilemap>();
+        return cachedMapTilemap;
+    }
+
+    private void ConfigureTileColliderTypes()
+    {
+        SetColliderType(walkableTiles, Tile.ColliderType.None);
+        SetColliderType(obstacleTiles, Tile.ColliderType.Grid);
+    }
+
+    private static void SetColliderType(TileBase[] tiles, Tile.ColliderType colliderType)
+    {
+        if (tiles == null)
+        {
+            return;
+        }
+
+        foreach (TileBase tileBase in tiles)
+        {
+            if (tileBase is not Tile tile)
+            {
+                continue;
+            }
+
+            tile.colliderType = colliderType;
+
+#if UNITY_EDITOR
+            if (!Application.isPlaying)
+            {
+                EditorUtility.SetDirty(tile);
+            }
+#endif
+        }
+    }
+
+    private bool IsWalkableTile(TileBase tile)
+    {
+        if (tile == null)
+        {
+            return false;
+        }
+
+        return walkableTiles == null || walkableTiles.Length == 0 || ContainsTile(walkableTiles, tile);
+    }
+
+    private bool IsObstacleTile(TileBase tile)
+    {
+        return tile != null && obstacleTiles != null && ContainsTile(obstacleTiles, tile);
+    }
+
+    private static bool ContainsTile(TileBase[] tiles, TileBase target)
+    {
+        foreach (TileBase tile in tiles)
+        {
+            if (tile == target)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

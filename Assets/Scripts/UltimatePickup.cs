@@ -10,6 +10,12 @@ public sealed class UltimatePickup : MonoBehaviour
     [SerializeField] private float wingDuration = 5f;
     [SerializeField] private Vector2 wingLocalOffset = Vector2.zero;
     [SerializeField] private bool refreshExistingWing = true;
+    [SerializeField] private BulletController ultimateBulletPrefab;
+    [SerializeField] private float ultimateFireInterval = 0.12f;
+    [SerializeField] private int ultimateBulletsPerWave = 8;
+    [SerializeField] private float ultimateAngularSpeed = 360f;
+    [SerializeField] private float ultimateBulletSpawnRadius;
+    [SerializeField] private int ultimateBulletDamage = 1;
 
     private Collider2D pickupCollider;
     private bool collected;
@@ -44,17 +50,18 @@ public sealed class UltimatePickup : MonoBehaviour
         }
 
         collected = true;
-        SpawnWing(player.transform);
+        SpawnWing(player);
         Destroy(gameObject);
     }
 
-    private void SpawnWing(Transform playerTransform)
+    private void SpawnWing(PlayerController player)
     {
         if (wingPrefab == null)
         {
             return;
         }
 
+        Transform playerTransform = player.transform;
         if (refreshExistingWing)
         {
             Transform existingWing = playerTransform.Find(ActiveWingName);
@@ -68,6 +75,27 @@ public sealed class UltimatePickup : MonoBehaviour
         wing.name = ActiveWingName;
         wing.transform.localPosition = wingLocalOffset;
         wing.transform.localRotation = Quaternion.identity;
+        StartBulletEmitter(wing, player);
         Destroy(wing, wingDuration);
+    }
+
+    private void StartBulletEmitter(GameObject host, PlayerController player)
+    {
+        if (ultimateBulletPrefab == null)
+        {
+            return;
+        }
+
+        UltimateBulletEmitter emitter = host.AddComponent<UltimateBulletEmitter>();
+        emitter.Initialize(
+            player.transform,
+            ultimateBulletPrefab,
+            player.GetComponent<Collider2D>(),
+            wingDuration,
+            ultimateFireInterval,
+            ultimateBulletsPerWave,
+            ultimateAngularSpeed,
+            ultimateBulletSpawnRadius,
+            ultimateBulletDamage);
     }
 }

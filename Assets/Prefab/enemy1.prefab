@@ -198,7 +198,7 @@ MonoBehaviour:
   waypointReachDistance: 0.08
   stoppingDistance: 0.25
   pathRefreshInterval: 0.25
-  obstacleTilemapName: decoration
+  navigationTilemapName: terrian1
   maxSearchNodes: 600
   nearestWalkableSearchRadius: 6
   contactDamage: 1

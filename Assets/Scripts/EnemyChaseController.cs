@@ -23,7 +23,7 @@ public sealed class EnemyChaseController : MonoBehaviour
     [SerializeField] private float waypointReachDistance = 0.08f;
     [SerializeField] private float stoppingDistance = 0.25f;
     [SerializeField] private float pathRefreshInterval = 0.25f;
-    [SerializeField] private string obstacleTilemapName = "decoration";
+    [SerializeField] private string navigationTilemapName = "terrian1";
     [SerializeField] private int maxSearchNodes = 600;
     [SerializeField] private int nearestWalkableSearchRadius = 6;
     [SerializeField] private int contactDamage = 1;
@@ -41,8 +41,9 @@ public sealed class EnemyChaseController : MonoBehaviour
     private PlayerHealth targetHealth;
     private Collider2D targetCollider;
     private Collider2D ignoredTargetCollider;
+    private GridCollisionSetup gridSetup;
     private Grid grid;
-    private Tilemap obstacleTilemap;
+    private Tilemap navigationTilemap;
     private BoundsInt navigationBounds;
     private int waypointIndex;
     private float nextPathRefreshTime;
@@ -126,17 +127,16 @@ public sealed class EnemyChaseController : MonoBehaviour
 
         IgnoreTargetCollision();
 
-        if (grid != null && obstacleTilemap != null)
+        if (grid != null && navigationTilemap != null && gridSetup != null)
         {
             return;
         }
 
-        GridCollisionSetup gridSetup = FindFirstObjectByType<GridCollisionSetup>();
+        gridSetup = FindFirstObjectByType<GridCollisionSetup>();
         if (gridSetup != null)
         {
             grid = gridSetup.GetComponent<Grid>();
-            Transform obstacleTransform = gridSetup.transform.Find(obstacleTilemapName);
-            obstacleTilemap = obstacleTransform != null ? obstacleTransform.GetComponent<Tilemap>() : null;
+            navigationTilemap = gridSetup.MapTilemap;
         }
 
         if (grid == null)
@@ -144,14 +144,14 @@ public sealed class EnemyChaseController : MonoBehaviour
             grid = FindFirstObjectByType<Grid>();
         }
 
-        if (obstacleTilemap == null)
+        if (navigationTilemap == null)
         {
             Tilemap[] tilemaps = FindObjectsByType<Tilemap>(FindObjectsSortMode.None);
             foreach (Tilemap tilemap in tilemaps)
             {
-                if (tilemap.name == obstacleTilemapName)
+                if (tilemap.name == navigationTilemapName)
                 {
-                    obstacleTilemap = tilemap;
+                    navigationTilemap = tilemap;
                     break;
                 }
             }
@@ -159,7 +159,9 @@ public sealed class EnemyChaseController : MonoBehaviour
 
         if (grid != null)
         {
-            navigationBounds = CalculateNavigationBounds(grid);
+            navigationBounds = gridSetup != null && gridSetup.TryGetNavigationBounds(out BoundsInt bounds)
+                ? bounds
+                : CalculateNavigationBounds(grid);
         }
     }
 
@@ -181,7 +183,7 @@ public sealed class EnemyChaseController : MonoBehaviour
 
     private void RefreshPath(bool force)
     {
-        if (grid == null || obstacleTilemap == null)
+        if (grid == null || navigationTilemap == null)
         {
             path.Clear();
             hasPath = false;
@@ -224,7 +226,7 @@ public sealed class EnemyChaseController : MonoBehaviour
             return;
         }
 
-        if (obstacleTilemap != null && !hasPath)
+        if (navigationTilemap != null && !hasPath)
         {
             return;
         }
@@ -370,7 +372,23 @@ public sealed class EnemyChaseController : MonoBehaviour
 
     private bool IsWalkable(Vector3Int cell)
     {
-        return navigationBounds.Contains(cell) && (obstacleTilemap == null || !obstacleTilemap.HasTile(cell));
+        if (!navigationBounds.Contains(cell))
+        {
+            return false;
+        }
+
+        if (gridSetup != null)
+        {
+            return gridSetup.IsWalkableCell(cell);
+        }
+
+        if (navigationTilemap == null)
+        {
+            return false;
+        }
+
+        TileBase tile = navigationTilemap.GetTile(cell);
+        return tile != null && !HasTileCollider(tile);
     }
 
     private bool TryFindNearestWalkable(Vector3Int origin, out Vector3Int nearest)
@@ -470,6 +488,11 @@ public sealed class EnemyChaseController : MonoBehaviour
     private static float MovementCost(Vector3Int offset)
     {
         return offset.x != 0 && offset.y != 0 ? 1.4142135f : 1f;
+    }
+
+    private static bool HasTileCollider(TileBase tile)
+    {
+        return tile is Tile unityTile && unityTile.colliderType != Tile.ColliderType.None;
     }
 
     private static float Heuristic(Vector3Int a, Vector3Int b)
